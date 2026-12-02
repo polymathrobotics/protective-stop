@@ -12,5 +12,6 @@ target_compile_options(transport_udp PRIVATE -Wall)
 
 target_include_directories(transport_udp PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../pstop/include>
-  include
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include/pstop_c>
 )

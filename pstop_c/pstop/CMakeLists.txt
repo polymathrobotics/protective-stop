@@ -43,7 +43,10 @@ add_library(pstop
 
 target_compile_options(pstop PRIVATE -Wall -Wextra -Werror -fanalyzer)
 
-target_include_directories(pstop PUBLIC include)
+target_include_directories(pstop PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include/pstop_c>
+)
 
 if(BUILD_TESTING)
   add_executable(pstop_test
