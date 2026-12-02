@@ -4,6 +4,8 @@ cmake_minimum_required(VERSION 3.14)
 project(PSTOP C)
 
 option(PSTOP_ENABLE_COVERAGE "Build with BullseyeCoverage instrumentation" OFF)
+# Debian package builds turn this off; the tests download Unity.
+option(BUILD_TESTING "Build the pstop_c tests" ON)
 
 if(PSTOP_ENABLE_COVERAGE)
   find_program(BULLSEYE_COV01     cov01     REQUIRED)
