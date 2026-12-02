@@ -7,30 +7,19 @@ if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD 17)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
 endif()
-# The vendored pstop_c sources use C11 (atomics, designated inits) — pin it so
-# we don't depend on the toolchain default (matches host/machine_app_runner).
-if(NOT CMAKE_C_STANDARD)
-  set(CMAKE_C_STANDARD 11)
-  set(CMAKE_C_STANDARD_REQUIRED ON)
-endif()
 add_compile_options(-Wall -Wextra)
 
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
 # libcurl is a system dep (rosdep libcurl-dev), so ament_auto skips it.
 find_package(CURL REQUIRED)
+find_package(pstop_c REQUIRED)
+find_package(pstop_common REQUIRED)
 
 # Typed, validated parameters (SR-M-01 floors are the timing.* bounds).
 generate_parameter_library(${PROJECT_NAME}_parameters
   src/${PROJECT_NAME}_params.yaml
 )
-
-# Vendored, unmodified pstop_c sources (same set host/machine_app_runner links).
-set(PSTOP_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../pstop_c)
-# Non-certified aux-channel schema shared by all wrappers (repo-root common/).
-set(PSTOP_COMMON ${CMAKE_CURRENT_SOURCE_DIR}/../../common)
-file(GLOB PSTOP_SRCS CONFIGURE_DEPENDS ${PSTOP_ROOT}/pstop/src/pstop/*.c)
-set(TRANSPORT_SRCS ${PSTOP_ROOT}/transport/src/transport/udp/udp_transport.c)
 
 # app_version for the fleet check-in payload — single source of truth is
 # package.xml, so extract it here rather than hardcoding a second copy.
@@ -45,8 +34,6 @@ add_library(${PROJECT_NAME} SHARED
   src/hardware_backend.cpp
   src/announce.cpp
   src/fleet_checkin.cpp
-  ${PSTOP_SRCS}
-  ${TRANSPORT_SRCS}
 )
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   PSTOP_MACHINE_APP_VERSION="${PSTOP_MACHINE_APP_VERSION}")
@@ -58,12 +45,6 @@ target_include_directories(${PROJECT_NAME} PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:include>"
 )
-# pstop_c headers are implementation detail, not public API.
-target_include_directories(${PROJECT_NAME} PRIVATE
-  ${PSTOP_ROOT}/pstop/include
-  ${PSTOP_ROOT}/transport/include
-  ${PSTOP_COMMON}
-)
 target_link_libraries(${PROJECT_NAME}
   PUBLIC
     rclcpp::rclcpp
@@ -74,6 +55,10 @@ target_link_libraries(${PROJECT_NAME}
     ${protective_stop_msg_TARGETS}
     ${PROJECT_NAME}_parameters
   PRIVATE
+    # pstop_c is an implementation detail, not public API.
+    pstop_c::pstop
+    pstop_c::transport_udp
+    pstop_common::pstop_common
     rclcpp_components::component
     CURL::libcurl
     magic_enum::magic_enum
@@ -132,7 +117,8 @@ if(BUILD_TESTING)
   # Software backend counts a bonded-then-silent remote as a heartbeat-timeout
   # stop (real loopback UDP, hand-built BOND frame).
   ament_add_gtest(test_software_backend test/test_software_backend.cpp)
-  target_include_directories(test_software_backend PRIVATE test ${PSTOP_ROOT}/pstop/include)
+  target_include_directories(test_software_backend PRIVATE test
+    $<TARGET_PROPERTY:pstop_c::pstop,INTERFACE_INCLUDE_DIRECTORIES>)
   target_link_libraries(test_software_backend ${PROJECT_NAME} CURL::libcurl)
 
   # Lifecycle transitions + spun-executor runtime paths (SR-M-01 / SR-M-07).
@@ -141,7 +127,8 @@ if(BUILD_TESTING)
 
   # test_node_runtime drives the loopback HTTP stub (http_stub.hpp) directly.
   ament_add_gtest(test_node_runtime test/test_node_runtime.cpp)
-  target_include_directories(test_node_runtime PRIVATE test ${PSTOP_ROOT}/pstop/include)
+  target_include_directories(test_node_runtime PRIVATE test
+    $<TARGET_PROPERTY:pstop_c::pstop,INTERFACE_INCLUDE_DIRECTORIES>)
   target_link_libraries(test_node_runtime ${PROJECT_NAME} CURL::libcurl)
 endif()
 

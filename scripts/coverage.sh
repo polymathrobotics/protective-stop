@@ -84,7 +84,8 @@ else
   # shellcheck disable=SC1090
   ( cd "$ROOT/ros2" && set +u && . "$ROS_SETUP" && set -u
     rm -rf build-cov install-cov
-    colcon build --packages-up-to protective_stop_machine --build-base build-cov --install-base install-cov \
+    colcon build --base-paths . ../pstop_c ../common --packages-up-to protective_stop_machine \
+      --build-base build-cov --install-base install-cov \
       --cmake-args -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-O0 -g --coverage" \
       -DCMAKE_EXE_LINKER_FLAGS="--coverage" >/dev/null 2>&1
     colcon test --packages-select protective_stop_machine --build-base build-cov --install-base install-cov >/dev/null 2>&1 )
