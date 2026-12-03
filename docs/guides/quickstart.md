@@ -167,7 +167,7 @@ if device approval is on and you did not pre-approve the key, **approve** it.
 
 ```sh
 source /opt/ros/jazzy/setup.bash
-rosdep update && rosdep install -iy --from-paths ros2/
+rosdep update && rosdep install -iy --from-paths ros2/ pstop_c/ common/
 colcon build --packages-up-to protective_stop_machine
 source install/setup.bash
 ros2 run protective_stop_machine machine_bridge_node

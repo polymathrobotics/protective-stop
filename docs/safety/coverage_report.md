@@ -127,7 +127,7 @@ gcovr --filter 'host/machine_app_runner\.c' --print-summary
 
 ```
 cd ros2 && source /opt/ros/humble/setup.bash
-colcon build --packages-up-to protective_stop_machine --build-base build-cov \
+colcon build --base-paths . ../pstop_c ../common --packages-up-to protective_stop_machine --build-base build-cov \
   --install-base install-cov --cmake-args -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_CXX_FLAGS="-O0 -g --coverage" -DCMAKE_EXE_LINKER_FLAGS="--coverage"
 colcon test --packages-select protective_stop_machine --build-base build-cov
