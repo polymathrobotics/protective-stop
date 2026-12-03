@@ -62,7 +62,7 @@ build_dir="${pstop_c_dir}/build"
 # Restore cov01 state if a build failure aborts the CMake target mid-flight.
 trap 'cov01 --off >/dev/null 2>&1 || true' EXIT
 
-cmake -S "${pstop_c_dir}" -B "${build_dir}" -DPSTOP_ENABLE_COVERAGE=ON
+cmake -S "${pstop_c_dir}" -B "${build_dir}" -DPSTOP_ENABLE_COVERAGE=ON -DPSTOP_STRICT_WARNINGS=ON
 
 [[ "${mode}" == "html" ]] && target="${target}-html"
 cmake --build "${build_dir}" --target "${target}"
