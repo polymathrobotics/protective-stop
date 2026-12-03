@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Configure
-        run: cmake -S pstop_c -B pstop_c/build
+        run: cmake -S pstop_c -B pstop_c/build -DPSTOP_STRICT_WARNINGS=ON
 
       - name: Build
         run: cmake --build pstop_c/build --parallel

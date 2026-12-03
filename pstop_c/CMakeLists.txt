@@ -6,6 +6,9 @@ project(PSTOP C)
 option(PSTOP_ENABLE_COVERAGE "Build with BullseyeCoverage instrumentation" OFF)
 # Debian package builds turn this off; the tests download Unity.
 option(BUILD_TESTING "Build the pstop_c tests" ON)
+# pstop_c's own CI turns this on. Builds as a ROS or apt package leave it off, so another
+# compiler's new warning doesn't fail them.
+option(PSTOP_STRICT_WARNINGS "Fail on warnings and run GCC's static analyzer" OFF)
 
 if(PSTOP_ENABLE_COVERAGE)
   find_program(BULLSEYE_COV01     cov01     REQUIRED)

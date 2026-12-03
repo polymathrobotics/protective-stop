@@ -3,6 +3,11 @@
 cmake_minimum_required(VERSION 3.14)
 project(PSTOPCore C)
 
+set(PSTOP_WARNING_OPTIONS -Wall -Wextra)
+if(PSTOP_STRICT_WARNINGS)
+  list(APPEND PSTOP_WARNING_OPTIONS -Werror -fanalyzer)
+endif()
+
 if(BUILD_TESTING)
   include(FetchContent)
   fetchcontent_declare(unity
@@ -41,7 +46,7 @@ add_library(pstop
   src/pstop/time.c
 )
 
-target_compile_options(pstop PRIVATE -Wall -Wextra -Werror -fanalyzer)
+target_compile_options(pstop PRIVATE ${PSTOP_WARNING_OPTIONS})
 
 target_include_directories(pstop PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -62,7 +67,7 @@ if(BUILD_TESTING)
     test/src/pstop/main.c
   )
 
-  target_compile_options(pstop_test PRIVATE -Wall -Wextra -Werror -fanalyzer)
+  target_compile_options(pstop_test PRIVATE ${PSTOP_WARNING_OPTIONS})
 
   target_include_directories(pstop_test PUBLIC
     include
@@ -112,7 +117,7 @@ if(BUILD_TESTING)
     test/src/pstop/requirements/main.c
   )
 
-  target_compile_options(pstop_requirements_test PRIVATE -Wall -Wextra -Werror -fanalyzer)
+  target_compile_options(pstop_requirements_test PRIVATE ${PSTOP_WARNING_OPTIONS})
 
   target_include_directories(pstop_requirements_test PUBLIC
     include
