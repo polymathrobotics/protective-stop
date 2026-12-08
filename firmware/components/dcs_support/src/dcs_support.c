@@ -144,6 +144,10 @@ atomic_uint_fast32_t g_dcs_pstop_peer_port;
 
 atomic_uint_fast64_t g_dcs_pstop_slot_ep[DCS_PSTOP_MAX_MACHINES];
 atomic_uint_fast32_t g_dcs_pstop_slot_id[DCS_PSTOP_MAX_MACHINES];
+/* Set when the clear-bonds-on-boot NVS write and erase both failed: RAM is zeroed but the
+ * ps_peers blob still holds the stale bonds, so the next slot edit must start
+ * from an empty table rather than read-modify-write the blob. */
+static atomic_bool s_pstop_peers_nvs_stale;
 /* Per-slot rebond request generation. /api/pstop_peers?slot=N&rebond=1 bumps
  * it; the comparator restarts that session's bond when it sees a new value.
  * This is how a REJECTED session (machine answered BOND with UNBOND) is
@@ -624,7 +628,12 @@ dcs_boot_state_t dcs_support_init(void)
       if (any) {
         (void)memset(peers, 0, sizeof(peers));
         if (dcs_nvs_write_pstop_peers(peers) != ESP_OK) {
-          ESP_LOGE(TAG, "clear bonds on boot: NVS write failed; peers cleared for this boot only");
+          if (dcs_nvs_erase_pstop_peers() != ESP_OK) {
+            ESP_LOGE(TAG, "clear bonds on boot: NVS write and erase failed; peers cleared for this boot only");
+            atomic_store(&s_pstop_peers_nvs_stale, true);
+          } else {
+            ESP_LOGW(TAG, "clear bonds on boot: NVS write failed; peer table erased instead");
+          }
         } else {
           ESP_LOGW(TAG, "clear bonds on boot: machine peer table erased");
         }
@@ -886,7 +895,13 @@ esp_err_t dcs_pstop_set_peer_slot(int slot, bool configured, uint32_t ip, uint16
   }
   /* ...then persist the whole table (read-modify-write of the blob). */
   dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES];
-  dcs_nvs_read_pstop_peers(peers);
+  if (atomic_load(&s_pstop_peers_nvs_stale)) {
+    /* Boot-time clear failed to persist: NVS still holds machines the admin
+     * erased. Persist from the (zeroed) RAM view, not the stale blob. */
+    (void)memset(peers, 0, sizeof(peers));
+  } else {
+    dcs_nvs_read_pstop_peers(peers);
+  }
   /* run-47 shakeout: writing slot N>0 on a device whose machine target came
    * from the legacy key / compiled default (blob slot 0 unconfigured) must
    * not strand that ACTIVE target — once a blob exists it is authoritative,
@@ -905,7 +920,11 @@ esp_err_t dcs_pstop_set_peer_slot(int slot, bool configured, uint32_t ip, uint16
   peers[slot].ip = ip;
   peers[slot].port = port;
   peers[slot].machine_id = machine_id;
-  return dcs_nvs_write_pstop_peers(peers);
+  esp_err_t werr = dcs_nvs_write_pstop_peers(peers);
+  if (ESP_OK == werr) {
+    atomic_store(&s_pstop_peers_nvs_stale, false);
+  }
+  return werr;
 }
 
 void dcs_get_pstop_peer_slot(

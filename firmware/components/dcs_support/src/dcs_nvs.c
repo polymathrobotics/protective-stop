@@ -523,6 +523,31 @@ esp_err_t dcs_nvs_write_pstop_peers(const dcs_pstop_peer_rec_t recs[DCS_PSTOP_MA
   return r;
 }
 
+esp_err_t dcs_nvs_erase_pstop_peers(void)
+{
+  nvs_handle_t h;
+  uint32_t t0 = 0;
+  esp_err_t r = nvs_open_rw(&h, &t0);
+  if (r != ESP_OK) return r;
+  r = nvs_erase_key(h, DCS_NVS_KEY_PSTOP_PEERS);
+  if (ESP_ERR_NVS_NOT_FOUND == r) {
+    r = ESP_OK;
+  }
+  /* Zero (not erase) the legacy mirror, as the writer does for a CLEAR: the
+   * reader migrates a legacy peer only when ps_ip is non-zero. */
+  if (r == ESP_OK) {
+    r = nvs_set_u32(h, DCS_NVS_KEY_PSTOP_IP, 0u);
+  }
+  if (r == ESP_OK) {
+    r = nvs_set_u16(h, DCS_NVS_KEY_PSTOP_PORT, 0u);
+  }
+  if (r == ESP_OK) {
+    r = nvs_commit(h);
+  }
+  nvs_close_rw(h, t0);
+  return r;
+}
+
 /* admission list blob layout (byte-serialized):
  *   [0]            count (0..DCS_MAX_LIST_IDS)
  *   per id, big-endian u32

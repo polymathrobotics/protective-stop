@@ -398,6 +398,10 @@ bool dcs_nvs_read_pstop_clear_bonds_on_boot(void);
 /** @brief Persist the clear-peers-on-boot flag. */
 esp_err_t dcs_nvs_write_pstop_clear_bonds_on_boot(bool enable);
 esp_err_t dcs_nvs_write_pstop_peers(const dcs_pstop_peer_rec_t recs[DCS_PSTOP_MAX_MACHINES]);
+/** @brief Erase the persisted peer table: drop the ps_peers blob and zero the legacy ps_ip/ps_port mirror.
+ *  Fallback for when dcs_nvs_write_pstop_peers() fails, so a later read yields an empty table.
+ *  @return ESP_OK when the table reads back empty; otherwise the NVS error. */
+esp_err_t dcs_nvs_erase_pstop_peers(void);
 
 /* Admission lists (blob: count byte + count*u32 ids, big-endian). Read
    * fills out[] and returns the count (0 on blank NVS = empty). Write persists
