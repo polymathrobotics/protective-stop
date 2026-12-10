@@ -422,12 +422,10 @@ esp_err_t dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHIN
     nvs_close(h);
   }
   /* A missing namespace or key is a table never written, and a blob too long for this layout is one this firmware
-   * does not recognise: both fall through to the legacy migration below, like a wrong-size or wrong-version blob.
-   * Any other error means the table could not be read: report it with the table zeroed, never a legacy copy, which
-   * may be a stale mirror of slot 0. */
-  if ((ESP_OK != r) && (ESP_ERR_NVS_NOT_FOUND != r) && (ESP_ERR_NVS_INVALID_LENGTH != r)) {
-    return r;
-  }
+   * does not recognise, like a wrong-size or wrong-version blob. Any other error means the table could not be read.
+   * Every case without a valid blob falls through to the legacy migration below. */
+  const esp_err_t status =
+    ((ESP_OK == r) || (ESP_ERR_NVS_NOT_FOUND == r) || (ESP_ERR_NVS_INVALID_LENGTH == r)) ? ESP_OK : r;
 
   if ((r == ESP_OK) && (len == sizeof(blob)) && (blob[0] == PS_PEERS_VER)) {
     for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
@@ -443,7 +441,7 @@ esp_err_t dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHIN
     return ESP_OK;
   }
 
-  /* Blob absent (first boot on this firmware) or unrecognised: migrate a
+  /* Blob absent (first boot on this firmware), unrecognised or unreadable: migrate a
    * legacy single peer into slot 0 so existing installs keep working — but
    * ONLY if one was actually persisted. A blank NVS (fresh production flash,
    * fleet-only remote with no machine yet) has no ps_ip key; the legacy
@@ -468,32 +466,18 @@ esp_err_t dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHIN
     out[0].machine_id = DCS_PSTOP_DEFAULT_MACHINE_ID;
   }
   /* else: no legacy peer -> whole table stays zeroed (no machine configured). */
-  return ESP_OK;
+  return status;
 }
-
-/* RAM copy of the flag: /state.json is polled every 250 ms and must not read flash each time.
- * -1 = not loaded yet; only a successful NVS read or write fills it, so a failed open is retried. */
-static atomic_int s_clear_bonds_cache = -1;
 
 bool dcs_nvs_read_pstop_clear_bonds_on_boot(void)
 {
-  int cached = atomic_load(&s_clear_bonds_cache);
-  if (cached >= 0) return cached != 0;
+  uint8_t v = 0; /* absent or unreadable -> default OFF: rebond at boot */
   nvs_handle_t h;
-  if (nvs_open(DCS_NVS_NS, NVS_READONLY, &h) != ESP_OK) return false;
-  uint8_t v = 0; /* absent -> default OFF: rebond at boot */
-  const esp_err_t r = nvs_get_u8(h, DCS_NVS_KEY_PSTOP_CLEAR_BONDS_ON_BOOT, &v);
-  nvs_close(h);
-  if ((ESP_OK != r) && (ESP_ERR_NVS_NOT_FOUND != r)) {
-    return false; /* unreadable: report off but leave the cache unloaded, so the next call reads again */
+  if (nvs_open(DCS_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+    (void)nvs_get_u8(h, DCS_NVS_KEY_PSTOP_CLEAR_BONDS_ON_BOOT, &v);
+    nvs_close(h);
   }
-  /* Fill only an unloaded cache: a write that landed during the flash read holds the newer value. */
-  int loaded = (v != 0u) ? 1 : 0;
-  int unloaded = -1;
-  if (!atomic_compare_exchange_strong(&s_clear_bonds_cache, &unloaded, loaded)) {
-    loaded = unloaded;
-  }
-  return loaded != 0;
+  return v != 0u;
 }
 
 esp_err_t dcs_nvs_write_pstop_clear_bonds_on_boot(bool enable)
@@ -507,9 +491,6 @@ esp_err_t dcs_nvs_write_pstop_clear_bonds_on_boot(bool enable)
     r = nvs_commit(h);
   }
   nvs_close_rw(h, t0);
-  if (ESP_OK == r) {
-    atomic_store(&s_clear_bonds_cache, enable ? 1 : 0);
-  }
   return r;
 }
 
@@ -582,17 +563,14 @@ static void peer_rec_from_ram(dcs_pstop_peer_rec_t * rec, uint64_t ep, uint32_t 
   rec->machine_id = id;
 }
 
-uint32_t dcs_nvs_load_pstop_peers_at_boot(dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES], bool clear_bonds)
+void dcs_nvs_load_pstop_peers_at_boot(dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES], bool clear_bonds)
 {
   const esp_err_t rerr = dcs_nvs_read_pstop_peers(peers);
-  /* A read table is the whole persisted table, so RAM will hold every slot. An unreadable one leaves RAM empty
-   * while NVS may still hold machines: no slot is RAM's until an edit makes it so. */
-  uint32_t ram_slots = (ESP_OK == rerr) ? DCS_PSTOP_ALL_SLOTS : 0u;
   if (ESP_OK != rerr) {
-    ESP_LOGW(TAG, "peer table unreadable at boot (%s); starting with no machines configured", esp_err_to_name(rerr));
+    ESP_LOGW(TAG, "peer table unreadable at boot (%s); loaded the legacy slot-0 copy, if any", esp_err_to_name(rerr));
   }
   if (!clear_bonds) {
-    return ram_slots;
+    return;
   }
   /* An unreadable table may still hold bonds, so it is cleared too. A read table that is already empty is left
    * alone to spare flash. */
@@ -601,39 +579,36 @@ uint32_t dcs_nvs_load_pstop_peers_at_boot(dcs_pstop_peer_rec_t peers[DCS_PSTOP_M
     any = any || peers[i].configured;
   }
   if (!any) {
-    return ram_slots;
+    return;
   }
   (void)memset(peers, 0, DCS_PSTOP_MAX_MACHINES * sizeof(peers[0]));
-  /* The normal writer zeroes the legacy ps_ip/ps_port mirror too; the erase is its fallback. */
-  if (ESP_OK == dcs_nvs_write_pstop_peers(peers)) {
+  /* A failed erase needs no follow-up: this boot starts empty, and the next boot, with the flag still set, erases
+   * again whatever a save wrote back meanwhile. */
+  if (ESP_OK == dcs_nvs_erase_pstop_peers()) {
     ESP_LOGW(TAG, "clear bonds on boot: machine peer table erased");
-  } else if (ESP_OK == dcs_nvs_erase_pstop_peers()) {
-    ESP_LOGW(TAG, "clear bonds on boot: NVS write failed; peer table erased instead");
   } else {
-    ESP_LOGE(TAG, "clear bonds on boot: NVS write and erase failed; peers cleared for this boot only");
+    ESP_LOGE(TAG, "clear bonds on boot: NVS erase failed; peers cleared for this boot only");
   }
-  /* Whatever NVS holds now, the intended table is the empty one in RAM: the next save persists all of it. */
-  return DCS_PSTOP_ALL_SLOTS;
 }
 
-esp_err_t dcs_nvs_save_pstop_peers(
-  uint32_t ram_slots, const uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES], const uint32_t ram_id[DCS_PSTOP_MAX_MACHINES])
+esp_err_t dcs_nvs_save_pstop_peer_slot(int slot, const dcs_pstop_peer_rec_t * rec, uint64_t ram_ep0, uint32_t ram_id0)
 {
-  dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES] = {0};
-  if (DCS_PSTOP_ALL_SLOTS != (ram_slots & DCS_PSTOP_ALL_SLOTS)) {
-    /* Slots RAM does not hold keep their persisted value. Without it the save cannot know them, so it must not
-     * write at all: a rebuilt table would erase those machines. */
-    const esp_err_t rerr = dcs_nvs_read_pstop_peers(peers);
-    if (ESP_OK != rerr) {
-      ESP_LOGW(TAG, "peer table unreadable (%s); edit applied live but not saved", esp_err_to_name(rerr));
-      return rerr;
-    }
+  dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES];
+  const esp_err_t rerr = dcs_nvs_read_pstop_peers(peers);
+  if (ESP_OK != rerr) {
+    /* The other slots are not known, so writing would erase the saved machines in them. */
+    ESP_LOGW(TAG, "peer table unreadable (%s); edit applied live but not saved", esp_err_to_name(rerr));
+    return rerr;
   }
-  for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
-    if (0u != (ram_slots & (1u << i))) {
-      peer_rec_from_ram(&peers[i], ram_ep[i], ram_id[i]);
-    }
+  /* run-47 shakeout: writing slot N>0 on a device whose machine target came
+   * from the legacy key / compiled default (blob slot 0 unconfigured) must
+   * not strand that ACTIVE target — once a blob exists it is authoritative,
+   * so an unseeded slot 0 silently drops the live machine bond on the next
+   * reload. Seed slot 0 from the live atomics before persisting. */
+  if ((0 != slot) && !peers[0].configured && (0ULL != (ram_ep0 & PSTOP_EP_CONFIGURED))) {
+    peer_rec_from_ram(&peers[0], ram_ep0, ram_id0);
   }
+  peers[slot] = *rec;
   return dcs_nvs_write_pstop_peers(peers);
 }
 

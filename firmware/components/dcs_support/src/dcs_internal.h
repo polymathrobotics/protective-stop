@@ -395,40 +395,42 @@ typedef struct
   uint32_t machine_id; /* pstop_msg.receiver_id for this machine */
 } dcs_pstop_peer_rec_t;
 
-/** @brief Read the persisted machine peer table, migrating a legacy single peer into slot 0 when the blob is absent
- *         or in a layout this firmware does not recognise.
- *  @param out  Always filled; zeroed (no machine configured) when the table could not be read.
- *  @return ESP_OK when @p out is the persisted table; the NVS error when it could not be read, in which case @p out
- *          is NOT the persisted table and must not be written back. */
+/** @brief Read the persisted machine peer table, migrating a legacy single peer into slot 0 when no valid blob
+ *         could be read (absent, in a layout this firmware does not recognise, or unreadable).
+ *  @param out  Always filled: the table, the migrated legacy peer, or zeroed (no machine configured).
+ *  @return ESP_OK when @p out is the persisted table or its migration; the NVS error when the blob could not be
+ *          read, in which case @p out is NOT the persisted table and must not be written back. */
 esp_err_t dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES]);
-/** @brief Read the clear-peers-on-boot flag; absent or unreadable -> false (rebond as before). */
+/** @brief Read the clear-bonds-on-boot flag from NVS; absent or unreadable -> false (rebond as before).
+ *  Read once at boot; dcs_clear_bonds_on_boot_get() serves the RAM copy. */
 bool dcs_nvs_read_pstop_clear_bonds_on_boot(void);
-/** @brief Persist the clear-peers-on-boot flag. */
+/** @brief Persist the clear-bonds-on-boot flag. Use dcs_clear_bonds_on_boot_set(), which keeps the RAM copy. */
 esp_err_t dcs_nvs_write_pstop_clear_bonds_on_boot(bool enable);
 esp_err_t dcs_nvs_write_pstop_peers(const dcs_pstop_peer_rec_t recs[DCS_PSTOP_MAX_MACHINES]);
 /** @brief Erase the persisted peer table: drop the ps_peers blob and zero the legacy ps_ip/ps_port mirror.
- *  Fallback for when dcs_nvs_write_pstop_peers() fails, so a later read yields an empty table.
  *  @return ESP_OK when the table reads back empty; otherwise the NVS error. */
 esp_err_t dcs_nvs_erase_pstop_peers(void);
-/** Bit mask of every peer slot, for the RAM-slot masks below. */
-#define DCS_PSTOP_ALL_SLOTS ((uint32_t)((1u << DCS_PSTOP_MAX_MACHINES) - 1u))
 /** @brief Load the peer table for boot, first erasing it from NVS when @p clear_bonds is set.
- *  The table is erased even when it could not be read, since it may still hold bonds.
- *  @param peers  Filled with the table to load into RAM: zeroed when it was cleared or could not be read.
- *  @param clear_bonds  The clear-bonds-on-boot flag.
- *  @return Mask of the slots for which RAM now holds the intended table: every slot when the table was read or
- *          cleared, none when it could not be read (NVS may then hold machines RAM lacks). Seed
- *          dcs_nvs_save_pstop_peers()'s @p ram_slots with it. */
-uint32_t dcs_nvs_load_pstop_peers_at_boot(dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES], bool clear_bonds);
-/** @brief Persist the peer table after a slot edit has been applied to RAM.
- *  @param ram_slots  Mask of the slots RAM holds: those loaded at boot (see dcs_nvs_load_pstop_peers_at_boot())
- *                    and those edited since. They are written from RAM; every other slot keeps its persisted value.
- *  @param ram_ep  Live endpoints, packed as g_dcs_pstop_slot_ep.
- *  @param ram_id  Live machine ids, as g_dcs_pstop_slot_id.
- *  @return ESP_OK when saved. When a slot outside @p ram_slots needs the persisted table and it cannot be read, that
- *          read error, and nothing is written, so saved machines are never erased. Otherwise the write error. */
-esp_err_t dcs_nvs_save_pstop_peers(
-  uint32_t ram_slots, const uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES], const uint32_t ram_id[DCS_PSTOP_MAX_MACHINES]);
+ *  The table is erased even when it could not be read, since it may still hold bonds. A failed erase is only
+ *  logged: the next boot erases again.
+ *  @param peers  Filled with the table to load into RAM; zeroed when @p clear_bonds is set.
+ *  @param clear_bonds  The clear-bonds-on-boot flag. */
+void dcs_nvs_load_pstop_peers_at_boot(dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES], bool clear_bonds);
+/** @brief Persist one slot edit as a read-modify-write of the table.
+ *  When slot 0 is not the one edited and the blob has it unconfigured, it is seeded from the live slot 0, so a
+ *  legacy/default target is not dropped once the blob exists.
+ *  @param slot  Slot edited, 0..DCS_PSTOP_MAX_MACHINES-1.
+ *  @param rec  New contents of @p slot.
+ *  @param ram_ep0  Live slot 0 endpoint, packed as g_dcs_pstop_slot_ep.
+ *  @param ram_id0  Live slot 0 machine id, as g_dcs_pstop_slot_id.
+ *  @return ESP_OK when saved; the read error when the table could not be read, in which case nothing is written,
+ *          so the saved machines in other slots are kept; otherwise the write error. */
+esp_err_t dcs_nvs_save_pstop_peer_slot(int slot, const dcs_pstop_peer_rec_t * rec, uint64_t ram_ep0, uint32_t ram_id0);
+/** @brief Clear-bonds-on-boot flag, from the RAM copy loaded at boot (/state.json polls it every 250 ms). */
+bool dcs_clear_bonds_on_boot_get(void);
+/** @brief Persist the clear-bonds-on-boot flag and update the RAM copy; it applies at the next boot.
+ *  @return ESP_OK, or the NVS error, in which case the RAM copy is unchanged. */
+esp_err_t dcs_clear_bonds_on_boot_set(bool enable);
 
 /* Admission lists (blob: count byte + count*u32 ids, big-endian). Read
    * fills out[] and returns the count (0 on blank NVS = empty). Write persists

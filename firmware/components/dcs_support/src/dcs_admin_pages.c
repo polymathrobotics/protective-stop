@@ -554,8 +554,7 @@ static esp_err_t page_state(httpd_req_t * req)
   CLAMP_N();
 #ifndef DCS_PAGE_MACHINE
   /* Remote only, like the /api/pstop_clear_bonds_on_boot routes that set it. */
-  n += snprintf(
-    buf + n, cap - n, "\"clear_bonds_on_boot\":%s,", dcs_nvs_read_pstop_clear_bonds_on_boot() ? "true" : "false");
+  n += snprintf(buf + n, cap - n, "\"clear_bonds_on_boot\":%s,", dcs_clear_bonds_on_boot_get() ? "true" : "false");
   CLAMP_N();
 #endif
   n += snprintf(buf + n, cap - n, "\"tk0\":");
@@ -762,10 +761,7 @@ static esp_err_t clear_on_boot_send(httpd_req_t * req)
 {
   char buf[64];
   int len = snprintf(
-    buf,
-    sizeof(buf),
-    "{\"ok\":true,\"clear_bonds_on_boot\":%s}",
-    dcs_nvs_read_pstop_clear_bonds_on_boot() ? "true" : "false");
+    buf, sizeof(buf), "{\"ok\":true,\"clear_bonds_on_boot\":%s}", dcs_clear_bonds_on_boot_get() ? "true" : "false");
   (void)httpd_resp_set_type(req, "application/json");
   return httpd_resp_send(req, buf, len);
 }
@@ -791,7 +787,7 @@ static esp_err_t api_pstop_clear_bonds_on_boot_post(httpd_req_t * req)
     (void)httpd_resp_set_status(req, "400 Bad Request");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"need ?enable=0|1\"}");
   }
-  if (ESP_OK != dcs_nvs_write_pstop_clear_bonds_on_boot('1' == val[0])) {
+  if (ESP_OK != dcs_clear_bonds_on_boot_set('1' == val[0])) {
     (void)httpd_resp_set_status(req, "500 Internal Server Error");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"NVS write failed\"}");
   }
