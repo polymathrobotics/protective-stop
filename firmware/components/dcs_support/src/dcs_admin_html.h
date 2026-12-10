@@ -144,8 +144,9 @@ static const char k_index_html[] =
   "<button id='pmadd' class='btn primary' type='button'>Add machine peer</button>"
   "<span id='pmmsg' class='small dim'></span></div>"
   "<p><label><input id='cbchk' type='checkbox' disabled> Clear machine bonds on reboot</label>"
-  " <small>(erases the peer table at every boot; this remote stays unbonded until a machine is added again)"
-  "</small> <button id='cbload' class='btn icon' type='button' hidden>Unlock</button>"
+  " <small>(admin only; erases the peer table at every boot; this remote stays unbonded until a machine is added "
+  "again)"
+  "</small> <button id='cbload' class='btn icon' type='button'>Load setting</button>"
   " <span id='cbmsg' class='small dim'></span></p></div>"
 #endif
   /* Master LED brightness: one scale over ALL ring output (persisted). */
@@ -358,13 +359,15 @@ static const char k_index_html[] =
   "if(id)url+='&id='+encodeURIComponent(id);"
   "const r=await authFetch(url,{method:'POST'});"
   "pmDone(r,'Added '+ip+':'+port+' (slot '+slot+')');}"
-  /* Clear-bonds-on-boot flag: admin-authenticated GET/POST, applies at next boot. */
+  /* Clear-bonds-on-boot flag: admin-authenticated GET/POST, applies at next boot.
+   * The GET answers 401 + WWW-Authenticate, which makes a browser show its native login
+   * dialog even for a script fetch, so it runs only from the Load button, never at page load. */
   "function cbMsg(t,err){const e=document.getElementById('cbmsg');"
   "e.textContent=t;e.className='small '+(err?'bad':'ok');}"
-  "async function cbLoad(ask){const c=document.getElementById('cbchk');"
+  "async function cbLoad(){const c=document.getElementById('cbchk');"
   "const u=document.getElementById('cbload');"
-  "try{const r=await(ask?authFetch:fetch)('/api/pstop_clear_bonds_on_boot');"
-  "if(r.status===401){u.hidden=false;cbMsg('Admin login required',true);return;}"
+  "try{const r=await authFetch('/api/pstop_clear_bonds_on_boot');"
+  "if(r.status===401){cbMsg('Admin login required',true);return;}"
   "const j=await r.json();c.checked=!!j.clear_bonds_on_boot;c.disabled=false;u.hidden=true;cbMsg('',false);}"
   "catch(e){cbMsg('Could not read setting',true);}}"
   "async function cbSet(){const c=document.getElementById('cbchk');const want=c.checked;"
@@ -535,8 +538,7 @@ static const char k_index_html[] =
 #else
   "document.getElementById('pmadd').addEventListener('click',pmAdd);"
   "document.getElementById('cbchk').addEventListener('change',cbSet);"
-  "document.getElementById('cbload').addEventListener('click',()=>cbLoad(true));"
-  "cbLoad(false);"
+  "document.getElementById('cbload').addEventListener('click',cbLoad);"
   "document.getElementById('pmip').addEventListener('keydown',e=>{if(e.key==='Enter')pmAdd();});"
   "document.getElementById('rolebtn').addEventListener('click',async()=>{"
   "const cur=(document.getElementById('rolest').textContent||'').trim().toLowerCase();"
