@@ -537,19 +537,19 @@ esp_err_t dcs_nvs_erase_pstop_peers(void)
 {
   nvs_handle_t h;
   uint32_t t0 = 0;
-  esp_err_t r = nvs_open_rw(&h, &t0);
-  if (r != ESP_OK) return r;
-  r = nvs_erase_key(h, DCS_NVS_KEY_PSTOP_PEERS);
-  if (ESP_ERR_NVS_NOT_FOUND == r) {
-    r = ESP_OK;
-  }
-  /* Zero (not erase) the legacy mirror, as the writer does for a CLEAR: the
-   * reader migrates a legacy peer only when ps_ip is non-zero. */
-  if (r == ESP_OK) {
-    r = nvs_set_u32(h, DCS_NVS_KEY_PSTOP_IP, 0u);
-  }
+  esp_err_t open_r = nvs_open_rw(&h, &t0);
+  if (open_r != ESP_OK) return open_r;
+  /* NVS writes apply immediately: zero the legacy mirror first and erase the blob last, so a
+   * failure never leaves the blob gone with ps_ip set (the reader would migrate it back). */
+  esp_err_t r = nvs_set_u32(h, DCS_NVS_KEY_PSTOP_IP, 0u);
   if (r == ESP_OK) {
     r = nvs_set_u16(h, DCS_NVS_KEY_PSTOP_PORT, 0u);
+  }
+  if (r == ESP_OK) {
+    r = nvs_erase_key(h, DCS_NVS_KEY_PSTOP_PEERS);
+    if (ESP_ERR_NVS_NOT_FOUND == r) {
+      r = ESP_OK;
+    }
   }
   if (r == ESP_OK) {
     r = nvs_commit(h);
