@@ -179,9 +179,6 @@ atomic_uint_fast32_t g_dcs_pstop_m_last_msg[DCS_PSTOP_MAX_MACHINES];
 atomic_uint_fast32_t g_dcs_pstop_m_state[DCS_PSTOP_MAX_MACHINES];
 atomic_uint_fast64_t g_dcs_pstop_m_last_reply_ms[DCS_PSTOP_MAX_MACHINES];
 
-/* Endpoint packing for g_dcs_pstop_slot_ep (see dcs_internal.h). */
-#define PSTOP_EP_CONFIGURED (1ULL << 63)
-
 static uint64_t pstop_ep_pack(bool configured, uint32_t ip, uint16_t port)
 {
   return (configured ? PSTOP_EP_CONFIGURED : 0ULL) | ((uint64_t)ip << 16) | (uint64_t)port;
@@ -894,28 +891,18 @@ esp_err_t dcs_pstop_set_peer_slot(int slot, bool configured, uint32_t ip, uint16
     atomic_store(&g_dcs_pstop_peer_port, port);
   }
   /* ...then persist the whole table (read-modify-write of the blob). */
-  dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES];
-  if (atomic_load(&s_pstop_peers_nvs_stale)) {
-    /* Boot-time clear failed to persist: NVS still holds machines the admin
-     * erased. Persist from the (zeroed) RAM view, not the stale blob. */
-    (void)memset(peers, 0, sizeof(peers));
-  } else {
+  dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES] = {0};
+  const bool stale = atomic_load(&s_pstop_peers_nvs_stale);
+  if (!stale) {
     dcs_nvs_read_pstop_peers(peers);
   }
-  /* run-47 shakeout: writing slot N>0 on a device whose machine target came
-   * from the legacy key / compiled default (blob slot 0 unconfigured) must
-   * not strand that ACTIVE target — once a blob exists it is authoritative,
-   * so an unseeded slot 0 silently drops the live machine bond on the next
-   * reload. Seed slot 0 from the live atomics before persisting. */
-  if ((slot != 0) && !peers[0].configured) {
-    uint64_t ep0 = (uint64_t)atomic_load(&g_dcs_pstop_slot_ep[0]);
-    if ((ep0 & PSTOP_EP_CONFIGURED) != 0ULL) {
-      peers[0].configured = true;
-      peers[0].ip = (uint32_t)((ep0 >> 16) & 0xFFFFFFFFULL);
-      peers[0].port = (uint16_t)(ep0 & 0xFFFFULL);
-      peers[0].machine_id = (uint32_t)atomic_load(&g_dcs_pstop_slot_id[0]);
-    }
+  uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES];
+  uint32_t ram_id[DCS_PSTOP_MAX_MACHINES];
+  for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
+    ram_ep[i] = (uint64_t)atomic_load(&g_dcs_pstop_slot_ep[i]);
+    ram_id[i] = (uint32_t)atomic_load(&g_dcs_pstop_slot_id[i]);
   }
+  dcs_pstop_peers_seed_from_ram(peers, stale, slot, ram_ep, ram_id);
   peers[slot].configured = configured;
   peers[slot].ip = ip;
   peers[slot].port = port;

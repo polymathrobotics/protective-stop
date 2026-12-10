@@ -558,6 +558,31 @@ esp_err_t dcs_nvs_erase_pstop_peers(void)
   return r;
 }
 
+static void peer_rec_from_ram(dcs_pstop_peer_rec_t * rec, uint64_t ep, uint32_t id)
+{
+  rec->configured = (ep & PSTOP_EP_CONFIGURED) != 0ULL;
+  rec->ip = (uint32_t)((ep >> 16) & 0xFFFFFFFFULL);
+  rec->port = (uint16_t)(ep & 0xFFFFULL);
+  rec->machine_id = id;
+}
+
+void dcs_pstop_peers_seed_from_ram(
+  dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES],
+  bool nvs_stale,
+  int slot,
+  const uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES],
+  const uint32_t ram_id[DCS_PSTOP_MAX_MACHINES])
+{
+  if (nvs_stale) {
+    for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
+      peer_rec_from_ram(&peers[i], ram_ep[i], ram_id[i]);
+    }
+  } else if ((0 != slot) && !peers[0].configured && (ram_ep[0] & PSTOP_EP_CONFIGURED) != 0ULL) {
+    /* Once a blob exists it is authoritative, so an unseeded slot 0 would drop a live legacy/default target. */
+    peer_rec_from_ram(&peers[0], ram_ep[0], ram_id[0]);
+  }
+}
+
 /* admission list blob layout (byte-serialized):
  *   [0]            count (0..DCS_MAX_LIST_IDS)
  *   per id, big-endian u32

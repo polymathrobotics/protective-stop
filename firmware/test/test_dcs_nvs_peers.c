@@ -205,6 +205,35 @@ int main(void)
     }
   }
 
+  // Stale NVS (boot-time clear failed): the next slot save must keep every live RAM slot, not just 0 and the edited one.
+  {
+    uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES] = {0};
+    uint32_t ram_id[DCS_PSTOP_MAX_MACHINES] = {0};
+    for (int i = 0; i < 3; i++) {
+      ram_ep[i] = PSTOP_EP_CONFIGURED | ((uint64_t)(0x0A000001u + i) << 16) | (uint64_t)(5000 + i);
+      ram_id[i] = 10u + (uint32_t)i;
+    }
+    dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES] = {0};
+    dcs_pstop_peers_seed_from_ram(peers, true, 3, ram_ep, ram_id);
+    bool keeps_all = true;
+    for (int i = 0; i < 3; i++) {
+      keeps_all = keeps_all && peers[i].configured && (0x0A000001u + i) == peers[i].ip && (5000 + i) == peers[i].port &&
+                  (10u + (uint32_t)i) == peers[i].machine_id;
+    }
+    CHECK(keeps_all, "stale: live slots 0-2 survive a save of slot 3");
+    CHECK(!peers[3].configured, "stale: unused slot stays empty");
+
+    // Not stale: NVS is authoritative, only an unseeded slot 0 is filled from RAM.
+    dcs_pstop_peer_rec_t blob[DCS_PSTOP_MAX_MACHINES] = {0};
+    blob[1].configured = true;
+    blob[1].ip = 0x0B000001u;
+    dcs_pstop_peers_seed_from_ram(blob, false, 3, ram_ep, ram_id);
+    CHECK(blob[0].configured && 0x0A000001u == blob[0].ip && 10u == blob[0].machine_id, "slot 0 seeded from RAM");
+    CHECK(!blob[2].configured && 0x0B000001u == blob[1].ip, "non-stale: other slots come from NVS, not RAM");
+    dcs_pstop_peers_seed_from_ram(blob, false, 0, ram_ep, ram_id);
+    CHECK(0x0A000001u == blob[0].ip, "editing slot 0 leaves the table alone");
+  }
+
   printf("%d checks, %d failures\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }
