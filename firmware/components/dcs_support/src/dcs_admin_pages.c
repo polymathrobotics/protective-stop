@@ -553,9 +553,9 @@ static esp_err_t page_state(httpd_req_t * req)
   n += snprintf(
     buf + n,
     cap - n,
-    "],\"role\":\"%s\",\"clear_bonds_on_boot\":%d,\"tk0\":",
+    "],\"role\":\"%s\",\"clear_bonds_on_boot\":%s,\"tk0\":",
     pstop_aux_role_str((pstop_aux_role_t)dcs_role_get()),
-    dcs_nvs_read_pstop_clear_bonds_on_boot() ? 1 : 0);
+    dcs_nvs_read_pstop_clear_bonds_on_boot() ? "true" : "false");
   CLAMP_N();
   n += emit_bucket(buf + n, cap - n, &snap.b[0]);
   CLAMP_N();

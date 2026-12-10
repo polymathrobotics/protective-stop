@@ -409,18 +409,20 @@ static uint32_t ps_peers_get_u32(const uint8_t * p)
   return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
-void dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES])
+esp_err_t dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES])
 {
   (void)memset(out, 0, DCS_PSTOP_MAX_MACHINES * sizeof(out[0]));
 
   uint8_t blob[PS_PEERS_BLOB_LEN] = {0};
   size_t len = sizeof(blob);
   nvs_handle_t h;
-  esp_err_t r = ESP_FAIL;
-  if (nvs_open(DCS_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+  esp_err_t r = nvs_open(DCS_NVS_NS, NVS_READONLY, &h);
+  if (ESP_OK == r) {
     r = nvs_get_blob(h, DCS_NVS_KEY_PSTOP_PEERS, blob, &len);
     nvs_close(h);
   }
+  /* A missing namespace or key is a table never written; anything else means the table could not be read. */
+  const esp_err_t status = (ESP_OK == r || ESP_ERR_NVS_NOT_FOUND == r) ? ESP_OK : r;
 
   if ((r == ESP_OK) && (len == sizeof(blob)) && (blob[0] == PS_PEERS_VER)) {
     for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
@@ -433,7 +435,7 @@ void dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES])
         out[i].configured = false; /* corrupt/cleared record degrades to empty */
       }
     }
-    return;
+    return ESP_OK;
   }
 
   /* Blob absent (first boot on this firmware) or unreadable: migrate a
@@ -461,6 +463,7 @@ void dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES])
     out[0].machine_id = DCS_PSTOP_DEFAULT_MACHINE_ID;
   }
   /* else: no legacy peer -> whole table stays zeroed (no machine configured). */
+  return status;
 }
 
 /* RAM copy of the flag: /state.json is polled every 250 ms and must not read flash each time.

@@ -33,7 +33,7 @@ Query parameters are shown where required. Unless noted, POST bodies are empty.
 | POST | `/api/iface/wifi` | **Toggle** the WiFi STA driver on/off. Same semantics |
 | POST | `/api/iface/usb` | **Toggle** the USB-NCM tether on/off (installs/removes TinyUSB; the host sees a DHCP Release and a USB disconnect). Same semantics. Bench-verified 2026-09-04: Eth->USB fallback costs one Tailscale re-register (~5 s), USB->Eth is seamless; a bonded machine with the default 2 s timeout stays armed through both |
 | POST | `/api/usb_enable` | Flip the USB-NCM NVS flag and reboot |
-| GET | `/api/pstop_clear_bonds_on_boot` | Whether the remote erases its machine peer table at boot (no auth): `{"ok":true,"clear_bonds_on_boot":false}`. Also reported as `clear_bonds_on_boot` (`0`/`1`) in `/state.json`. Remote only |
+| GET | `/api/pstop_clear_bonds_on_boot` | Whether the remote erases its machine peer table at boot (no auth): `{"ok":true,"clear_bonds_on_boot":false}`. Also reported as the boolean `clear_bonds_on_boot` in `/state.json`. Remote only |
 | POST | `/api/pstop_clear_bonds_on_boot?enable=0\|1` | Persist the flag to NVS (**admin auth**, effective next reboot). When `1`, every boot erases all peer slots (and the legacy `ps_ip`/`ps_port` mirror), so the remote shows WHITE (idle) and bonds to nothing until a machine is configured again with `/api/pstop_peers`. Default `0`: the remote rebonds to its saved machines. Remote only |
 | POST | `/api/ts_boot` | Flip the Tailscale-on-boot NVS flag (effective next reboot) |
 | POST | `/api/pstop_peer?ip=A.B.C.D&port=N` | Set + persist the pstop machine target (= peer slot 0, legacy single-machine call) |

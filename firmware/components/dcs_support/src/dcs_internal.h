@@ -395,7 +395,11 @@ typedef struct
   uint32_t machine_id; /* pstop_msg.receiver_id for this machine */
 } dcs_pstop_peer_rec_t;
 
-void dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES]);
+/** @brief Read the persisted machine peer table, migrating a legacy single peer into slot 0 when no blob exists.
+ *  @param out  Always filled; zeroed (no machine configured) when nothing could be read.
+ *  @return ESP_OK when the table was read or was never written; the NVS error when it could not be read, in which
+ *          case @p out is NOT the persisted table and must not be written back. */
+esp_err_t dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES]);
 /** @brief Read the clear-peers-on-boot flag; absent or unreadable -> false (rebond as before). */
 bool dcs_nvs_read_pstop_clear_bonds_on_boot(void);
 /** @brief Persist the clear-peers-on-boot flag. */

@@ -612,7 +612,9 @@ dcs_boot_state_t dcs_support_init(void)
      * and during the comparator's run. Slot 0 mirrors to the legacy atomics. */
   {
     dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES];
-    dcs_nvs_read_pstop_peers(peers);
+    if (ESP_OK != dcs_nvs_read_pstop_peers(peers)) {
+      ESP_LOGW(TAG, "peer table unreadable at boot; starting with no machines configured");
+    }
     /* Opt-in (/api/pstop_clear_bonds_on_boot): erase the persisted table so this
      * remote stays unbonded (WHITE ring) until an admin configures a machine
      * again. Written back through the normal writer so the legacy ps_ip/ps_port
@@ -892,9 +894,15 @@ esp_err_t dcs_pstop_set_peer_slot(int slot, bool configured, uint32_t ip, uint16
   }
   /* ...then persist the whole table (read-modify-write of the blob). */
   dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES] = {0};
-  const bool stale = atomic_load(&s_pstop_peers_nvs_stale);
+  bool stale = atomic_load(&s_pstop_peers_nvs_stale);
   if (!stale) {
-    dcs_nvs_read_pstop_peers(peers);
+    const esp_err_t rerr = dcs_nvs_read_pstop_peers(peers);
+    if (ESP_OK != rerr) {
+      /* Unreadable table: the zeros in peers are not the saved machines. RAM holds the live table, so rebuild
+       * every slot from it rather than overwrite the other saved slots with zeros. */
+      ESP_LOGW(TAG, "peer table read failed (%s); persisting from RAM", esp_err_to_name(rerr));
+      stale = true;
+    }
   }
   uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES];
   uint32_t ram_id[DCS_PSTOP_MAX_MACHINES];
