@@ -395,10 +395,11 @@ typedef struct
   uint32_t machine_id; /* pstop_msg.receiver_id for this machine */
 } dcs_pstop_peer_rec_t;
 
-/** @brief Read the persisted machine peer table, migrating a legacy single peer into slot 0 when no blob exists.
- *  @param out  Always filled; zeroed (no machine configured) when nothing could be read.
- *  @return ESP_OK when the table was read or was never written; the NVS error when it could not be read, in which
- *          case @p out is NOT the persisted table and must not be written back. */
+/** @brief Read the persisted machine peer table, migrating a legacy single peer into slot 0 when the blob is absent
+ *         or in a layout this firmware does not recognise.
+ *  @param out  Always filled; zeroed (no machine configured) when the table could not be read.
+ *  @return ESP_OK when @p out is the persisted table; the NVS error when it could not be read, in which case @p out
+ *          is NOT the persisted table and must not be written back. */
 esp_err_t dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES]);
 /** @brief Read the clear-peers-on-boot flag; absent or unreadable -> false (rebond as before). */
 bool dcs_nvs_read_pstop_clear_bonds_on_boot(void);
@@ -409,17 +410,25 @@ esp_err_t dcs_nvs_write_pstop_peers(const dcs_pstop_peer_rec_t recs[DCS_PSTOP_MA
  *  Fallback for when dcs_nvs_write_pstop_peers() fails, so a later read yields an empty table.
  *  @return ESP_OK when the table reads back empty; otherwise the NVS error. */
 esp_err_t dcs_nvs_erase_pstop_peers(void);
-/** @brief Complete the table a slot edit persists from the live RAM slots (packed as g_dcs_pstop_slot_ep/_id).
- *  @param peers  Table read from NVS; ignored (overwritten) when @p nvs_stale.
- *  @param nvs_stale  NVS holds bonds the admin erased, so RAM is the only truth: every slot is taken from it.
- *  @param slot  Slot being edited. Otherwise, when slot != 0 and blob slot 0 is unconfigured, slot 0 is seeded
- *               from RAM so a legacy/default target is not stranded. */
-void dcs_pstop_peers_seed_from_ram(
-  dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES],
-  bool nvs_stale,
-  int slot,
-  const uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES],
-  const uint32_t ram_id[DCS_PSTOP_MAX_MACHINES]);
+/** Bit mask of every peer slot, for the RAM-slot masks below. */
+#define DCS_PSTOP_ALL_SLOTS ((uint32_t)((1u << DCS_PSTOP_MAX_MACHINES) - 1u))
+/** @brief Load the peer table for boot, first erasing it from NVS when @p clear_bonds is set.
+ *  The table is erased even when it could not be read, since it may still hold bonds.
+ *  @param peers  Filled with the table to load into RAM: zeroed when it was cleared or could not be read.
+ *  @param clear_bonds  The clear-bonds-on-boot flag.
+ *  @return Mask of the slots for which RAM now holds the intended table: every slot when the table was read or
+ *          cleared, none when it could not be read (NVS may then hold machines RAM lacks). Seed
+ *          dcs_nvs_save_pstop_peers()'s @p ram_slots with it. */
+uint32_t dcs_nvs_load_pstop_peers_at_boot(dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES], bool clear_bonds);
+/** @brief Persist the peer table after a slot edit has been applied to RAM.
+ *  @param ram_slots  Mask of the slots RAM holds: those loaded at boot (see dcs_nvs_load_pstop_peers_at_boot())
+ *                    and those edited since. They are written from RAM; every other slot keeps its persisted value.
+ *  @param ram_ep  Live endpoints, packed as g_dcs_pstop_slot_ep.
+ *  @param ram_id  Live machine ids, as g_dcs_pstop_slot_id.
+ *  @return ESP_OK when saved. When a slot outside @p ram_slots needs the persisted table and it cannot be read, that
+ *          read error, and nothing is written, so saved machines are never erased. Otherwise the write error. */
+esp_err_t dcs_nvs_save_pstop_peers(
+  uint32_t ram_slots, const uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES], const uint32_t ram_id[DCS_PSTOP_MAX_MACHINES]);
 
 /* Admission lists (blob: count byte + count*u32 ids, big-endian). Read
    * fills out[] and returns the count (0 on blank NVS = empty). Write persists

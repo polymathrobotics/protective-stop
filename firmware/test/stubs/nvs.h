@@ -16,6 +16,7 @@ typedef enum
 } nvs_open_mode_t;
 
 #define ESP_ERR_NVS_NOT_FOUND 0x1102
+#define ESP_ERR_NVS_INVALID_LENGTH 0x110c
 
 esp_err_t nvs_open(const char * ns, nvs_open_mode_t mode, nvs_handle_t * h);
 void nvs_close(nvs_handle_t h);

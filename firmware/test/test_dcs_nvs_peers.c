@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Polymath Robotics
 // SPDX-License-Identifier: Apache-2.0
 //
-// Host regression test: dcs_nvs_erase_pstop_peers() failing part-way must not resurrect a cleared peer.
+// Host regression tests for the persisted machine peer table: reads that fail, boot-time clearing, and saves that
+// must keep saved machines RAM does not hold.
 
 #include <stdio.h>
 #include <string.h>
@@ -23,6 +24,9 @@ typedef struct
 static fake_entry_t g_store[MAX_KEYS];
 static int g_ops;  // successful-or-failed mutating calls so far
 static int g_fail_at = -1;  // 0-based mutating op index that fails; -1 = never
+static bool g_fail_all;  // every mutating op fails
+static esp_err_t g_get_blob_err = ESP_OK;  // returned by nvs_get_blob when set
+static esp_err_t g_get_u8_err = ESP_OK;  // returned by nvs_get_u8 when set
 static void (*g_on_get_u8)(void);  // runs inside nvs_get_u8, i.e. mid-read
 
 atomic_uint_fast64_t g_dcs_nvs_write;
@@ -38,7 +42,7 @@ static fake_entry_t * find(const char * k)
 
 static esp_err_t put(const char * k, const void * v, size_t len)
 {
-  if (g_ops++ == g_fail_at) return ESP_FAIL;
+  if (g_ops++ == g_fail_at || g_fail_all) return ESP_FAIL;
   fake_entry_t * e = find(k);
   for (int i = 0; NULL == e && i < MAX_KEYS; i++) {
     if (!g_store[i].used) e = &g_store[i];
@@ -80,7 +84,7 @@ esp_err_t nvs_commit(nvs_handle_t h)
 esp_err_t nvs_erase_key(nvs_handle_t h, const char * key)
 {
   (void)h;
-  if (g_ops++ == g_fail_at) return ESP_FAIL;
+  if (g_ops++ == g_fail_at || g_fail_all) return ESP_FAIL;
   fake_entry_t * e = find(key);
   if (NULL == e) return ESP_ERR_NVS_NOT_FOUND;
   e->used = 0;
@@ -116,7 +120,7 @@ esp_err_t nvs_get_u8(nvs_handle_t h, const char * k, uint8_t * v)
   (void)h;
   esp_err_t r = get(k, v, sizeof(*v));
   if (NULL != g_on_get_u8) g_on_get_u8();
-  return r;
+  return (ESP_OK != g_get_u8_err) ? g_get_u8_err : r;
 }
 
 esp_err_t nvs_get_u16(nvs_handle_t h, const char * k, uint16_t * v)
@@ -134,6 +138,7 @@ esp_err_t nvs_get_u32(nvs_handle_t h, const char * k, uint32_t * v)
 esp_err_t nvs_get_blob(nvs_handle_t h, const char * k, void * v, size_t * len)
 {
   (void)h;
+  if (ESP_OK != g_get_blob_err) return g_get_blob_err;
   fake_entry_t * e = find(k);
   if (NULL == e) return ESP_ERR_NVS_NOT_FOUND;
   if (NULL != v) memcpy(v, e->val, e->len < *len ? e->len : *len);
@@ -189,8 +194,58 @@ static void seed_one_machine(void)
   g_ops = 0;
 }
 
+static void fill_machine(dcs_pstop_peer_rec_t * rec, int i)
+{
+  rec->configured = true;
+  rec->ip = 0x0A000001u + (uint32_t)i;
+  rec->port = (uint16_t)(5000 + i);
+  rec->machine_id = 10u + (uint32_t)i;
+}
+
+static bool is_machine(const dcs_pstop_peer_rec_t * rec, int i)
+{
+  return rec->configured && (0x0A000001u + (uint32_t)i) == rec->ip && (5000 + i) == rec->port &&
+         (10u + (uint32_t)i) == rec->machine_id;
+}
+
+/// Reset the fake NVS and persist machine i in each slot whose bit is set in @p mask.
+static void seed_slots(uint32_t mask)
+{
+  memset(g_store, 0, sizeof(g_store));
+  g_fail_at = -1;
+  g_fail_all = false;
+  g_get_blob_err = ESP_OK;
+  dcs_pstop_peer_rec_t recs[DCS_PSTOP_MAX_MACHINES] = {0};
+  for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
+    if (0u != (mask & (1u << i))) fill_machine(&recs[i], i);
+  }
+  (void)dcs_nvs_write_pstop_peers(recs);
+  g_ops = 0;
+}
+
+/// Pack machine i (or an empty slot) the way g_dcs_pstop_slot_ep/_id hold it.
+static void ram_slot(uint64_t ram_ep[], uint32_t ram_id[], int i, bool configured)
+{
+  ram_ep[i] =
+    configured ? (PSTOP_EP_CONFIGURED | ((uint64_t)(0x0A000001u + (uint32_t)i) << 16) | (uint64_t)(5000 + i)) : 0ULL;
+  ram_id[i] = configured ? 10u + (uint32_t)i : 0u;
+}
+
+static void read_nvs(dcs_pstop_peer_rec_t recs[DCS_PSTOP_MAX_MACHINES])
+{
+  const esp_err_t saved = g_get_blob_err;
+  g_get_blob_err = ESP_OK;
+  (void)dcs_nvs_read_pstop_peers(recs);
+  g_get_blob_err = saved;
+}
+
 int main(void)
 {
+  // An unreadable flag reports off without filling the cache; the race check below needs the cache still unloaded.
+  g_get_u8_err = ESP_FAIL;
+  CHECK(!dcs_nvs_read_pstop_clear_bonds_on_boot(), "unreadable flag reads as off");
+  g_get_u8_err = ESP_OK;
+
   // First read of the clear-bonds flag races a write that lands during the flash read (flash still says off).
   g_on_get_u8 = write_clear_bonds_on;
   (void)dcs_nvs_read_pstop_clear_bonds_on_boot();
@@ -219,33 +274,95 @@ int main(void)
     }
   }
 
-  // Stale NVS (boot-time clear failed): the next slot save must keep every live RAM slot, not just 0 and the edited one.
+  // A failed read reports the error with the table zeroed, never the legacy slot-0 mirror the writer left behind.
+  {
+    seed_slots(0x3u);
+    g_get_blob_err = ESP_FAIL;
+    dcs_pstop_peer_rec_t recs[DCS_PSTOP_MAX_MACHINES];
+    memset(recs, 0xA5, sizeof(recs));
+    CHECK(ESP_FAIL == dcs_nvs_read_pstop_peers(recs), "read failure is reported");
+    bool zeroed = true;
+    for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) zeroed = zeroed && !recs[i].configured && 0u == recs[i].ip;
+    CHECK(zeroed, "read failure: no machine configured, not a migrated legacy copy");
+
+    // A blob too long for this layout is unrecognised, like a wrong-size one: migrated, and the save may replace it.
+    g_get_blob_err = ESP_ERR_NVS_INVALID_LENGTH;
+    CHECK(ESP_OK == dcs_nvs_read_pstop_peers(recs), "oversized blob is not a read failure");
+    CHECK(recs[0].configured && 0x0A000001u == recs[0].ip, "oversized blob: legacy slot 0 migrated");
+  }
+
+  // Boot load.
+  {
+    dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES];
+    dcs_pstop_peer_rec_t nvs[DCS_PSTOP_MAX_MACHINES];
+
+    seed_slots(0x5u);
+    CHECK(DCS_PSTOP_ALL_SLOTS == dcs_nvs_load_pstop_peers_at_boot(peers, false), "boot read: RAM holds every slot");
+    CHECK(is_machine(&peers[0], 0) && !peers[1].configured && is_machine(&peers[2], 2), "boot read: table loaded");
+
+    seed_slots(0x5u);
+    g_get_blob_err = ESP_FAIL;
+    CHECK(0u == dcs_nvs_load_pstop_peers_at_boot(peers, false), "boot read failure: RAM holds no slot");
+    CHECK(!peers[0].configured && !peers[2].configured, "boot read failure: no machine loaded");
+    read_nvs(nvs);
+    CHECK(is_machine(&nvs[0], 0) && is_machine(&nvs[2], 2), "boot read failure without clear: NVS untouched");
+
+    // The clear runs even when the table could not be read, since it may still hold bonds.
+    seed_slots(0x5u);
+    g_get_blob_err = ESP_FAIL;
+    CHECK(DCS_PSTOP_ALL_SLOTS == dcs_nvs_load_pstop_peers_at_boot(peers, true), "clear: RAM holds every slot");
+    read_nvs(nvs);
+    CHECK(!nvs[0].configured && !nvs[2].configured, "clear after a read failure: NVS emptied");
+
+    // Write and erase both fail: RAM (empty) is still the intended table, so the next save persists all of it.
+    seed_slots(0x5u);
+    g_fail_all = true;
+    CHECK(DCS_PSTOP_ALL_SLOTS == dcs_nvs_load_pstop_peers_at_boot(peers, true), "failed clear: RAM holds every slot");
+    CHECK(!peers[0].configured && !peers[2].configured, "failed clear: no machine loaded");
+  }
+
+  // Saves.
   {
     uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES] = {0};
     uint32_t ram_id[DCS_PSTOP_MAX_MACHINES] = {0};
-    for (int i = 0; i < 3; i++) {
-      ram_ep[i] = PSTOP_EP_CONFIGURED | ((uint64_t)(0x0A000001u + i) << 16) | (uint64_t)(5000 + i);
-      ram_id[i] = 10u + (uint32_t)i;
-    }
-    dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES] = {0};
-    dcs_pstop_peers_seed_from_ram(peers, true, 3, ram_ep, ram_id);
-    bool keeps_all = true;
-    for (int i = 0; i < 3; i++) {
-      keeps_all = keeps_all && peers[i].configured && (0x0A000001u + i) == peers[i].ip && (5000 + i) == peers[i].port &&
-                  (10u + (uint32_t)i) == peers[i].machine_id;
-    }
-    CHECK(keeps_all, "stale: live slots 0-2 survive a save of slot 3");
-    CHECK(!peers[3].configured, "stale: unused slot stays empty");
+    dcs_pstop_peer_rec_t nvs[DCS_PSTOP_MAX_MACHINES];
 
-    // Not stale: NVS is authoritative, only an unseeded slot 0 is filled from RAM.
-    dcs_pstop_peer_rec_t blob[DCS_PSTOP_MAX_MACHINES] = {0};
-    blob[1].configured = true;
-    blob[1].ip = 0x0B000001u;
-    dcs_pstop_peers_seed_from_ram(blob, false, 3, ram_ep, ram_id);
-    CHECK(blob[0].configured && 0x0A000001u == blob[0].ip && 10u == blob[0].machine_id, "slot 0 seeded from RAM");
-    CHECK(!blob[2].configured && 0x0B000001u == blob[1].ip, "non-stale: other slots come from NVS, not RAM");
-    dcs_pstop_peers_seed_from_ram(blob, false, 0, ram_ep, ram_id);
-    CHECK(0x0A000001u == blob[0].ip, "editing slot 0 leaves the table alone");
+    // Boot read failed (RAM holds nothing), then slot 3 is set: saved slots 0-2 survive.
+    seed_slots(0x7u);
+    ram_slot(ram_ep, ram_id, 3, true);
+    CHECK(ESP_OK == dcs_nvs_save_pstop_peers(1u << 3, ram_ep, ram_id), "partial RAM save succeeds");
+    read_nvs(nvs);
+    CHECK(is_machine(&nvs[0], 0) && is_machine(&nvs[1], 1) && is_machine(&nvs[2], 2), "slots not in RAM keep NVS");
+    CHECK(is_machine(&nvs[3], 3), "edited slot saved");
+
+    // Same, but the table still cannot be read: nothing is written rather than erasing slots 0-2.
+    seed_slots(0x7u);
+    g_get_blob_err = ESP_FAIL;
+    CHECK(ESP_FAIL == dcs_nvs_save_pstop_peers(1u << 3, ram_ep, ram_id), "unreadable table: save refused");
+    CHECK(0 == g_ops, "unreadable table: nothing written");
+    read_nvs(nvs);
+    CHECK(is_machine(&nvs[0], 0) && is_machine(&nvs[2], 2) && !nvs[3].configured, "unreadable table: NVS untouched");
+
+    // RAM holds every slot, and differs from NVS where earlier saves failed: RAM wins, for slot 0 too.
+    seed_slots(0x2u);
+    memset(ram_ep, 0, sizeof(ram_ep));
+    memset(ram_id, 0, sizeof(ram_id));
+    ram_slot(ram_ep, ram_id, 0, true);  // live slot 0 the blob lacks
+    ram_slot(ram_ep, ram_id, 1, false);  // cleared live, clear never saved
+    ram_slot(ram_ep, ram_id, 2, true);  // set live, never saved
+    for (int edited = 0; edited < 2; edited++) {
+      CHECK(ESP_OK == dcs_nvs_save_pstop_peers(DCS_PSTOP_ALL_SLOTS, ram_ep, ram_id), "full RAM save succeeds");
+      read_nvs(nvs);
+      CHECK(is_machine(&nvs[0], 0), edited ? "edit of slot 0 saved" : "live slot 0 saved");
+      CHECK(!nvs[1].configured, "cleared slot stays cleared");
+      CHECK(is_machine(&nvs[2], 2), "unsaved live slot saved");
+      ram_ep[0] = PSTOP_EP_CONFIGURED | ((uint64_t)0x0A000001u << 16) | 5000u;  // re-edit slot 0, same value
+    }
+
+    // RAM holds every slot: the save does not depend on reading NVS.
+    g_get_blob_err = ESP_FAIL;
+    CHECK(ESP_OK == dcs_nvs_save_pstop_peers(DCS_PSTOP_ALL_SLOTS, ram_ep, ram_id), "full RAM save needs no read");
+    g_get_blob_err = ESP_OK;
   }
 
   printf("%d checks, %d failures\n", g_checks, g_fails);

@@ -550,12 +550,15 @@ static esp_err_t page_state(httpd_req_t * req)
   }
   /* Remote self-role: the role this device announces to machines (live —
      * changes apply on the next frame). Inert on machine-role builds. */
+  n += snprintf(buf + n, cap - n, "],\"role\":\"%s\",", pstop_aux_role_str((pstop_aux_role_t)dcs_role_get()));
+  CLAMP_N();
+#ifndef DCS_PAGE_MACHINE
+  /* Remote only, like the /api/pstop_clear_bonds_on_boot routes that set it. */
   n += snprintf(
-    buf + n,
-    cap - n,
-    "],\"role\":\"%s\",\"clear_bonds_on_boot\":%s,\"tk0\":",
-    pstop_aux_role_str((pstop_aux_role_t)dcs_role_get()),
-    dcs_nvs_read_pstop_clear_bonds_on_boot() ? "true" : "false");
+    buf + n, cap - n, "\"clear_bonds_on_boot\":%s,", dcs_nvs_read_pstop_clear_bonds_on_boot() ? "true" : "false");
+  CLAMP_N();
+#endif
+  n += snprintf(buf + n, cap - n, "\"tk0\":");
   CLAMP_N();
   n += emit_bucket(buf + n, cap - n, &snap.b[0]);
   CLAMP_N();
@@ -747,6 +750,7 @@ static esp_err_t api_pstop_peer(httpd_req_t * req)
   return httpd_resp_send(req, resp, n);
 }
 
+#ifndef DCS_PAGE_MACHINE /* remote only: registered in dcs_admin_pages_register() on remote builds */
 static bool admin_required(httpd_req_t * req); /* defined with /api/admission below */
 
 /* === /api/pstop_clear_bonds_on_boot — erase the machine peer table at boot ======= *
@@ -793,6 +797,7 @@ static esp_err_t api_pstop_clear_bonds_on_boot_post(httpd_req_t * req)
   }
   return clear_on_boot_send(req);
 }
+#endif
 
 /* === POST /api/pstop_peers?slot=N&ip=A.B.C.D&port=P[&id=HEX] ============== *
  * Multi-machine peer table. slot = 0..DCS_PSTOP_MAX_MACHINES-1; id is the

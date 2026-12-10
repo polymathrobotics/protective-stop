@@ -144,10 +144,10 @@ atomic_uint_fast32_t g_dcs_pstop_peer_port;
 
 atomic_uint_fast64_t g_dcs_pstop_slot_ep[DCS_PSTOP_MAX_MACHINES];
 atomic_uint_fast32_t g_dcs_pstop_slot_id[DCS_PSTOP_MAX_MACHINES];
-/* Set when the clear-bonds-on-boot NVS write and erase both failed: RAM is zeroed but the
- * ps_peers blob still holds the stale bonds, so the next slot edit must start
- * from an empty table rather than read-modify-write the blob. */
-static atomic_bool s_pstop_peers_nvs_stale;
+/* Slots whose RAM entry is the intended table, so a save writes them from RAM: every slot once boot read or cleared
+ * the table, plus each slot edited since. A slot outside the mask keeps its persisted value (see
+ * dcs_nvs_save_pstop_peers()). */
+static atomic_uint_fast32_t s_pstop_ram_slots;
 /* Per-slot rebond request generation. /api/pstop_peers?slot=N&rebond=1 bumps
  * it; the comparator restarts that session's bond when it sees a new value.
  * This is how a REJECTED session (machine answered BOND with UNBOND) is
@@ -612,32 +612,9 @@ dcs_boot_state_t dcs_support_init(void)
      * and during the comparator's run. Slot 0 mirrors to the legacy atomics. */
   {
     dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES];
-    if (ESP_OK != dcs_nvs_read_pstop_peers(peers)) {
-      ESP_LOGW(TAG, "peer table unreadable at boot; starting with no machines configured");
-    }
     /* Opt-in (/api/pstop_clear_bonds_on_boot): erase the persisted table so this
-     * remote stays unbonded (WHITE ring) until an admin configures a machine
-     * again. Written back through the normal writer so the legacy ps_ip/ps_port
-     * mirror is zeroed too; skipped when already empty to spare flash. */
-    if (dcs_nvs_read_pstop_clear_bonds_on_boot()) {
-      bool any = false;
-      for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
-        any = any || peers[i].configured;
-      }
-      if (any) {
-        (void)memset(peers, 0, sizeof(peers));
-        if (dcs_nvs_write_pstop_peers(peers) != ESP_OK) {
-          if (dcs_nvs_erase_pstop_peers() != ESP_OK) {
-            ESP_LOGE(TAG, "clear bonds on boot: NVS write and erase failed; peers cleared for this boot only");
-            atomic_store(&s_pstop_peers_nvs_stale, true);
-          } else {
-            ESP_LOGW(TAG, "clear bonds on boot: NVS write failed; peer table erased instead");
-          }
-        } else {
-          ESP_LOGW(TAG, "clear bonds on boot: machine peer table erased");
-        }
-      }
-    }
+     * remote stays unbonded (WHITE ring) until an admin configures a machine again. */
+    atomic_store(&s_pstop_ram_slots, dcs_nvs_load_pstop_peers_at_boot(peers, dcs_nvs_read_pstop_clear_bonds_on_boot()));
     for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
       atomic_store(&g_dcs_pstop_slot_ep[i], pstop_ep_pack(peers[i].configured, peers[i].ip, peers[i].port));
       atomic_store(&g_dcs_pstop_slot_id[i], peers[i].machine_id);
@@ -892,34 +869,16 @@ esp_err_t dcs_pstop_set_peer_slot(int slot, bool configured, uint32_t ip, uint16
     atomic_store(&g_dcs_pstop_peer_ip, configured ? ip : 0u);
     atomic_store(&g_dcs_pstop_peer_port, port);
   }
-  /* ...then persist the whole table (read-modify-write of the blob). */
-  dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES] = {0};
-  bool stale = atomic_load(&s_pstop_peers_nvs_stale);
-  if (!stale) {
-    const esp_err_t rerr = dcs_nvs_read_pstop_peers(peers);
-    if (ESP_OK != rerr) {
-      /* Unreadable table: the zeros in peers are not the saved machines. RAM holds the live table, so rebuild
-       * every slot from it rather than overwrite the other saved slots with zeros. */
-      ESP_LOGW(TAG, "peer table read failed (%s); persisting from RAM", esp_err_to_name(rerr));
-      stale = true;
-    }
-  }
+  /* ...then persist the whole table: every slot RAM holds, which now includes this one, from RAM, and the rest
+   * from NVS. RAM keeps every edit, so a slot whose earlier save failed is persisted by the next one. */
+  const uint32_t ram_slots = (uint32_t)atomic_fetch_or(&s_pstop_ram_slots, 1u << slot) | (1u << slot);
   uint64_t ram_ep[DCS_PSTOP_MAX_MACHINES];
   uint32_t ram_id[DCS_PSTOP_MAX_MACHINES];
   for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
     ram_ep[i] = (uint64_t)atomic_load(&g_dcs_pstop_slot_ep[i]);
     ram_id[i] = (uint32_t)atomic_load(&g_dcs_pstop_slot_id[i]);
   }
-  dcs_pstop_peers_seed_from_ram(peers, stale, slot, ram_ep, ram_id);
-  peers[slot].configured = configured;
-  peers[slot].ip = ip;
-  peers[slot].port = port;
-  peers[slot].machine_id = machine_id;
-  esp_err_t werr = dcs_nvs_write_pstop_peers(peers);
-  if (ESP_OK == werr) {
-    atomic_store(&s_pstop_peers_nvs_stale, false);
-  }
-  return werr;
+  return dcs_nvs_save_pstop_peers(ram_slots, ram_ep, ram_id);
 }
 
 void dcs_get_pstop_peer_slot(
