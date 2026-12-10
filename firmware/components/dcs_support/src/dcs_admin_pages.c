@@ -19,7 +19,7 @@
  *   POST /api/usb_enable          Flip NVS dcs_app/usb_en flag and reboot
  *   POST /api/ts_boot             Flip NVS dcs_app/ts_boot flag (next reboot)
  *   POST /api/pstop_peer?ip&port  Set + persist pstop peer target
- *   GET/POST /api/pstop_clear_bonds_on_boot  Read or set erase-machine-peers-at-boot (admin auth)
+ *   GET/POST /api/pstop_clear_bonds_on_boot  Read (open) or set (admin auth) erase-machine-peers-at-boot
  *   POST /api/pstop_num?n=N       Set USB "PSTOPxx" unit number (0 = auto)
  *   POST /api/pstop_peers?slot..  Multi-machine peer table (set/clear slot)
  *   POST /api/ring_offset?n=N     Set + persist LED-ring rotation (physical LED 1)
@@ -550,7 +550,12 @@ static esp_err_t page_state(httpd_req_t * req)
   }
   /* Remote self-role: the role this device announces to machines (live —
      * changes apply on the next frame). Inert on machine-role builds. */
-  n += snprintf(buf + n, cap - n, "],\"role\":\"%s\",\"tk0\":", pstop_aux_role_str((pstop_aux_role_t)dcs_role_get()));
+  n += snprintf(
+    buf + n,
+    cap - n,
+    "],\"role\":\"%s\",\"clear_bonds_on_boot\":%d,\"tk0\":",
+    pstop_aux_role_str((pstop_aux_role_t)dcs_role_get()),
+    dcs_nvs_read_pstop_clear_bonds_on_boot() ? 1 : 0);
   CLAMP_N();
   n += emit_bucket(buf + n, cap - n, &snap.b[0]);
   CLAMP_N();
@@ -747,7 +752,8 @@ static bool admin_required(httpd_req_t * req); /* defined with /api/admission be
 /* === /api/pstop_clear_bonds_on_boot — erase the machine peer table at boot ======= *
  *   GET  /api/pstop_clear_bonds_on_boot             -> {"ok":true,"clear_bonds_on_boot":false}
  *   POST /api/pstop_clear_bonds_on_boot?enable=0|1  persist; applies at the next boot.
- * Admin-authenticated. Default off: the remote rebonds to its saved machines. */
+ * GET is open, like the same flag in /state.json; POST is admin-authenticated.
+ * Default off: the remote rebonds to its saved machines. */
 static esp_err_t clear_on_boot_send(httpd_req_t * req)
 {
   char buf[64];
@@ -762,9 +768,6 @@ static esp_err_t clear_on_boot_send(httpd_req_t * req)
 
 static esp_err_t api_pstop_clear_bonds_on_boot_get(httpd_req_t * req)
 {
-  if (!admin_required(req)) {
-    return ESP_OK;
-  }
   return clear_on_boot_send(req);
 }
 

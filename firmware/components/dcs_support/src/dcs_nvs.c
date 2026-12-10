@@ -463,13 +463,20 @@ void dcs_nvs_read_pstop_peers(dcs_pstop_peer_rec_t out[DCS_PSTOP_MAX_MACHINES])
   /* else: no legacy peer -> whole table stays zeroed (no machine configured). */
 }
 
+/* RAM copy of the flag: /state.json is polled every 250 ms and must not read flash each time.
+ * -1 = not loaded yet; only a successful NVS read or write fills it, so a failed open is retried. */
+static atomic_int s_clear_bonds_cache = -1;
+
 bool dcs_nvs_read_pstop_clear_bonds_on_boot(void)
 {
+  int cached = atomic_load(&s_clear_bonds_cache);
+  if (cached >= 0) return cached != 0;
   nvs_handle_t h;
   if (nvs_open(DCS_NVS_NS, NVS_READONLY, &h) != ESP_OK) return false;
   uint8_t v = 0;
   (void)nvs_get_u8(h, DCS_NVS_KEY_PSTOP_CLEAR_BONDS_ON_BOOT, &v); /* absent -> default OFF: rebond at boot */
   nvs_close(h);
+  atomic_store(&s_clear_bonds_cache, (v != 0u) ? 1 : 0);
   return v != 0u;
 }
 
@@ -484,6 +491,9 @@ esp_err_t dcs_nvs_write_pstop_clear_bonds_on_boot(bool enable)
     r = nvs_commit(h);
   }
   nvs_close_rw(h, t0);
+  if (ESP_OK == r) {
+    atomic_store(&s_clear_bonds_cache, enable ? 1 : 0);
+  }
   return r;
 }
 
