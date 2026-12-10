@@ -359,17 +359,18 @@ static const char k_index_html[] =
   "const r=await authFetch(url,{method:'POST'});"
   "pmDone(r,'Added '+ip+':'+port+' (slot '+slot+')');}"
   /* Clear-bonds-on-boot flag: shown from the /state.json poll; the POST is admin-authenticated
-   * and applies at the next boot. The poll skips the box while a save is in flight. */
+   * and applies at the next boot. The poll skips the box while a save is in flight, and drops a response
+   * that began before the latest save started or finished (dataset.gen changed). */
   "function cbMsg(t,err){const e=document.getElementById('cbmsg');"
   "e.textContent=t;e.className='small '+(err?'bad':'ok');}"
   "async function cbSet(){const c=document.getElementById('cbchk');const want=c.checked;"
-  "c.disabled=true;c.dataset.busy=1;"
+  "c.disabled=true;c.dataset.busy=1;c.dataset.gen=(+c.dataset.gen||0)+1;"
   "try{const r=await authFetch('/api/pstop_clear_bonds_on_boot?enable='+(want?1:0),{method:'POST'});"
   "if(r.status===401){c.checked=!want;cbMsg('Admin auth required',true);return;}"
   "const j=await r.json();if(!j.ok)throw 0;"
   "c.checked=!!j.clear_bonds_on_boot;cbMsg('Saved; applies at next reboot',false);}"
   "catch(e){c.checked=!want;cbMsg('Save failed',true);}"
-  "finally{c.disabled=false;delete c.dataset.busy;}}"
+  "finally{c.disabled=false;delete c.dataset.busy;c.dataset.gen=(+c.dataset.gen||0)+1;}}"
 #endif
   "const MS=['idle','bonding','bonded','REJECTED'];"
   "const RS=['initing','bonded','OK','STOP'];"
@@ -436,6 +437,7 @@ static const char k_index_html[] =
   "hc.className='chip '+(j.health===0?'idle':(j.health===2?'red':'warn'));}"
   "async function poll(){"
   "try{"
+  "const cb0=document.getElementById('cbchk');const gen0=cb0?cb0.dataset.gen:undefined;"
   "const r=await fetch('/state.json',{cache:'no-store'});"
   "const j=await r.json();"
   "renderHero(j);"
@@ -448,7 +450,7 @@ static const char k_index_html[] =
   "if(rs){rs.textContent=(j.role||'-').toUpperCase();"
   "rs.className=(j.role==='operator')?'ok':'';}}"
   "{const cb=document.getElementById('cbchk');"
-  "if(cb&&j.clear_bonds_on_boot!==undefined&&!cb.dataset.busy){"
+  "if(cb&&j.clear_bonds_on_boot!==undefined&&!cb.dataset.busy&&cb.dataset.gen===gen0){"
   "cb.checked=!!j.clear_bonds_on_boot;cb.disabled=false;}}"
 #endif
   "document.getElementById('t0').textContent=j.t0;"

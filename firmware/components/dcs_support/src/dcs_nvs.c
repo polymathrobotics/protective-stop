@@ -476,8 +476,13 @@ bool dcs_nvs_read_pstop_clear_bonds_on_boot(void)
   uint8_t v = 0;
   (void)nvs_get_u8(h, DCS_NVS_KEY_PSTOP_CLEAR_BONDS_ON_BOOT, &v); /* absent -> default OFF: rebond at boot */
   nvs_close(h);
-  atomic_store(&s_clear_bonds_cache, (v != 0u) ? 1 : 0);
-  return v != 0u;
+  /* Fill only an unloaded cache: a write that landed during the flash read holds the newer value. */
+  int loaded = (v != 0u) ? 1 : 0;
+  int unloaded = -1;
+  if (!atomic_compare_exchange_strong(&s_clear_bonds_cache, &unloaded, loaded)) {
+    loaded = unloaded;
+  }
+  return loaded != 0;
 }
 
 esp_err_t dcs_nvs_write_pstop_clear_bonds_on_boot(bool enable)

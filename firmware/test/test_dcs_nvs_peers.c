@@ -23,6 +23,7 @@ typedef struct
 static fake_entry_t g_store[MAX_KEYS];
 static int g_ops;  // successful-or-failed mutating calls so far
 static int g_fail_at = -1;  // 0-based mutating op index that fails; -1 = never
+static void (*g_on_get_u8)(void);  // runs inside nvs_get_u8, i.e. mid-read
 
 atomic_uint_fast64_t g_dcs_nvs_write;
 atomic_uint_fast32_t g_dcs_nvs_write_max;
@@ -113,7 +114,9 @@ esp_err_t nvs_set_blob(nvs_handle_t h, const char * k, const void * v, size_t le
 esp_err_t nvs_get_u8(nvs_handle_t h, const char * k, uint8_t * v)
 {
   (void)h;
-  return get(k, v, sizeof(*v));
+  esp_err_t r = get(k, v, sizeof(*v));
+  if (NULL != g_on_get_u8) g_on_get_u8();
+  return r;
 }
 
 esp_err_t nvs_get_u16(nvs_handle_t h, const char * k, uint16_t * v)
@@ -149,6 +152,12 @@ static int g_fails = 0;
     }                                 \
   } while (0)
 
+static void write_clear_bonds_on(void)
+{
+  g_on_get_u8 = NULL;
+  (void)dcs_nvs_write_pstop_clear_bonds_on_boot(true);
+}
+
 static int configured_count(void)
 {
   dcs_pstop_peer_rec_t recs[DCS_PSTOP_MAX_MACHINES];
@@ -182,6 +191,11 @@ static void seed_one_machine(void)
 
 int main(void)
 {
+  // First read of the clear-bonds flag races a write that lands during the flash read (flash still says off).
+  g_on_get_u8 = write_clear_bonds_on;
+  (void)dcs_nvs_read_pstop_clear_bonds_on_boot();
+  CHECK(dcs_nvs_read_pstop_clear_bonds_on_boot(), "cached read reports the value written during the first read");
+
   seed_one_machine();
   CHECK(1 == configured_count(), "seeded machine reads back");
 
