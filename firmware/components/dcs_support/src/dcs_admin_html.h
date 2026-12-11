@@ -142,7 +142,11 @@ static const char k_index_html[] =
   "<input id='pmport' type='number' min='1' max='65535' value='8890' style='width:6em' title='port'>"
   "<input id='pmid' placeholder='id 0x.. (optional)' style='width:11em' title='machine id'>"
   "<button id='pmadd' class='btn primary' type='button'>Add machine peer</button>"
-  "<span id='pmmsg' class='small dim'></span></div></div>"
+  "<span id='pmmsg' class='small dim'></span></div>"
+  "<p><label><input id='cbchk' type='checkbox' disabled> Clear machine bonds on reboot</label>"
+  " <small>(changing it needs admin login; erases the peer table at every boot; this remote stays unbonded "
+  "until a machine is added again)"
+  "</small> <span id='cbmsg' class='small dim'></span></p></div>"
 #endif
   /* Master LED brightness: one scale over ALL ring output (persisted). */
   "<div class='panel'>"
@@ -354,6 +358,19 @@ static const char k_index_html[] =
   "if(id)url+='&id='+encodeURIComponent(id);"
   "const r=await authFetch(url,{method:'POST'});"
   "pmDone(r,'Added '+ip+':'+port+' (slot '+slot+')');}"
+  /* Clear-bonds-on-boot flag: shown from the /state.json poll; the POST is admin-authenticated
+   * and applies at the next boot. The poll skips the box while a save is in flight, and drops a response
+   * that began before the latest save started or finished (dataset.gen changed). */
+  "function cbMsg(t,err){const e=document.getElementById('cbmsg');"
+  "e.textContent=t;e.className='small '+(err?'bad':'ok');}"
+  "async function cbSet(){const c=document.getElementById('cbchk');const want=c.checked;"
+  "c.disabled=true;c.dataset.busy=1;c.dataset.gen=(+c.dataset.gen||0)+1;"
+  "try{const r=await authFetch('/api/pstop_clear_bonds_on_boot?enable='+(want?1:0),{method:'POST'});"
+  "if(r.status===401){c.checked=!want;cbMsg('Admin auth required',true);return;}"
+  "const j=await r.json();if(!j.ok)throw 0;"
+  "c.checked=!!j.clear_bonds_on_boot;cbMsg('Saved; applies at next reboot',false);}"
+  "catch(e){c.checked=!want;cbMsg('Save failed',true);}"
+  "finally{c.disabled=false;delete c.dataset.busy;c.dataset.gen=(+c.dataset.gen||0)+1;}}"
 #endif
   "const MS=['idle','bonding','bonded','REJECTED'];"
   "const RS=['initing','bonded','OK','STOP'];"
@@ -420,6 +437,7 @@ static const char k_index_html[] =
   "hc.className='chip '+(j.health===0?'idle':(j.health===2?'red':'warn'));}"
   "async function poll(){"
   "try{"
+  "const cb0=document.getElementById('cbchk');const gen0=cb0?cb0.dataset.gen:undefined;"
   "const r=await fetch('/state.json',{cache:'no-store'});"
   "const j=await r.json();"
   "renderHero(j);"
@@ -431,6 +449,9 @@ static const char k_index_html[] =
   "{const rs=document.getElementById('rolest');"
   "if(rs){rs.textContent=(j.role||'-').toUpperCase();"
   "rs.className=(j.role==='operator')?'ok':'';}}"
+  "{const cb=document.getElementById('cbchk');"
+  "if(cb&&j.clear_bonds_on_boot!==undefined&&!cb.dataset.busy&&cb.dataset.gen===gen0){"
+  "cb.checked=!!j.clear_bonds_on_boot;cb.disabled=false;}}"
 #endif
   "document.getElementById('t0').textContent=j.t0;"
   "document.getElementById('t1').textContent=j.t1;"
@@ -513,6 +534,7 @@ static const char k_index_html[] =
   "trim(),'Denied');});"
 #else
   "document.getElementById('pmadd').addEventListener('click',pmAdd);"
+  "document.getElementById('cbchk').addEventListener('change',cbSet);"
   "document.getElementById('pmip').addEventListener('keydown',e=>{if(e.key==='Enter')pmAdd();});"
   "document.getElementById('rolebtn').addEventListener('click',async()=>{"
   "const cur=(document.getElementById('rolest').textContent||'').trim().toLowerCase();"

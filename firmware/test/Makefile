@@ -28,15 +28,23 @@ test_estop_verdict: $(SRCS)
 test_dcs_health_logic: $(HEALTH_SRCS)
 	$(CC) $(CFLAGS) $(HEALTH_INC) -o $@ $(HEALTH_SRCS)
 
+# dcs_nvs.c against a fake NVS (stub ESP headers in stubs/) with injectable write failures.
+NVS_INC  := -Istubs -I../components/dcs_support/include -I../components/dcs_support/src -I../../common -I../../pstop_c/pstop/include
+NVS_SRCS := ../components/dcs_support/src/dcs_nvs.c ../components/dcs_support/src/dcs_health_logic.c test_dcs_nvs_peers.c
+
+test_dcs_nvs_peers: $(NVS_SRCS)
+	$(CC) $(CFLAGS) $(NVS_INC) -o $@ $(NVS_SRCS)
+
 # Comparator shared publish window (lockstep_window.h): pure header-only logic.
 test_lockstep_window: test_lockstep_window.c ../main/lockstep_window.h
 	$(CC) $(CFLAGS) -I../main -o $@ test_lockstep_window.c
 
 .PHONY: run coverage clean
-run: test_estop_verdict test_dcs_health_logic test_lockstep_window
+run: test_estop_verdict test_dcs_health_logic test_lockstep_window test_dcs_nvs_peers
 	./test_estop_verdict
 	./test_dcs_health_logic
 	./test_lockstep_window
+	./test_dcs_nvs_peers
 
 coverage: run
 	$(GCOVR) --root .. --gcov-executable $(GCOV) \
@@ -45,4 +53,4 @@ coverage: run
 	  --json-summary-pretty -o coverage-summary.json
 
 clean:
-	rm -f test_estop_verdict test_dcs_health_logic test_lockstep_window *.gcda *.gcno *.gcov coverage-summary.json
+	rm -f test_estop_verdict test_dcs_health_logic test_lockstep_window test_dcs_nvs_peers *.gcda *.gcno *.gcov coverage-summary.json

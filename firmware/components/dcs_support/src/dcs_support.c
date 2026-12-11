@@ -144,6 +144,8 @@ atomic_uint_fast32_t g_dcs_pstop_peer_port;
 
 atomic_uint_fast64_t g_dcs_pstop_slot_ep[DCS_PSTOP_MAX_MACHINES];
 atomic_uint_fast32_t g_dcs_pstop_slot_id[DCS_PSTOP_MAX_MACHINES];
+/* Clear-bonds-on-boot RAM copy: loaded at boot, before the admin pages that read and set it are registered. */
+static atomic_bool s_clear_bonds_on_boot;
 /* Per-slot rebond request generation. /api/pstop_peers?slot=N&rebond=1 bumps
  * it; the comparator restarts that session's bond when it sees a new value.
  * This is how a REJECTED session (machine answered BOND with UNBOND) is
@@ -174,9 +176,6 @@ atomic_uint_fast32_t g_dcs_pstop_m_hb_ms[DCS_PSTOP_MAX_MACHINES];
 atomic_uint_fast32_t g_dcs_pstop_m_last_msg[DCS_PSTOP_MAX_MACHINES];
 atomic_uint_fast32_t g_dcs_pstop_m_state[DCS_PSTOP_MAX_MACHINES];
 atomic_uint_fast64_t g_dcs_pstop_m_last_reply_ms[DCS_PSTOP_MAX_MACHINES];
-
-/* Endpoint packing for g_dcs_pstop_slot_ep (see dcs_internal.h). */
-#define PSTOP_EP_CONFIGURED (1ULL << 63)
 
 static uint64_t pstop_ep_pack(bool configured, uint32_t ip, uint16_t port)
 {
@@ -611,7 +610,10 @@ dcs_boot_state_t dcs_support_init(void)
      * and during the comparator's run. Slot 0 mirrors to the legacy atomics. */
   {
     dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES];
-    dcs_nvs_read_pstop_peers(peers);
+    /* Opt-in (/api/pstop_clear_bonds_on_boot): erase the persisted table so this
+     * remote stays unbonded (WHITE ring) until an admin configures a machine again. */
+    atomic_store(&s_clear_bonds_on_boot, dcs_nvs_read_pstop_clear_bonds_on_boot());
+    dcs_nvs_load_pstop_peers_at_boot(peers, atomic_load(&s_clear_bonds_on_boot));
     for (int i = 0; i < DCS_PSTOP_MAX_MACHINES; i++) {
       atomic_store(&g_dcs_pstop_slot_ep[i], pstop_ep_pack(peers[i].configured, peers[i].ip, peers[i].port));
       atomic_store(&g_dcs_pstop_slot_id[i], peers[i].machine_id);
@@ -867,27 +869,23 @@ esp_err_t dcs_pstop_set_peer_slot(int slot, bool configured, uint32_t ip, uint16
     atomic_store(&g_dcs_pstop_peer_port, port);
   }
   /* ...then persist the whole table (read-modify-write of the blob). */
-  dcs_pstop_peer_rec_t peers[DCS_PSTOP_MAX_MACHINES];
-  dcs_nvs_read_pstop_peers(peers);
-  /* run-47 shakeout: writing slot N>0 on a device whose machine target came
-   * from the legacy key / compiled default (blob slot 0 unconfigured) must
-   * not strand that ACTIVE target — once a blob exists it is authoritative,
-   * so an unseeded slot 0 silently drops the live machine bond on the next
-   * reload. Seed slot 0 from the live atomics before persisting. */
-  if ((slot != 0) && !peers[0].configured) {
-    uint64_t ep0 = (uint64_t)atomic_load(&g_dcs_pstop_slot_ep[0]);
-    if ((ep0 & PSTOP_EP_CONFIGURED) != 0ULL) {
-      peers[0].configured = true;
-      peers[0].ip = (uint32_t)((ep0 >> 16) & 0xFFFFFFFFULL);
-      peers[0].port = (uint16_t)(ep0 & 0xFFFFULL);
-      peers[0].machine_id = (uint32_t)atomic_load(&g_dcs_pstop_slot_id[0]);
-    }
+  const dcs_pstop_peer_rec_t rec = {.configured = configured, .ip = ip, .port = port, .machine_id = machine_id};
+  return dcs_nvs_save_pstop_peer_slot(
+    slot, &rec, (uint64_t)atomic_load(&g_dcs_pstop_slot_ep[0]), (uint32_t)atomic_load(&g_dcs_pstop_slot_id[0]));
+}
+
+bool dcs_clear_bonds_on_boot_get(void)
+{
+  return atomic_load(&s_clear_bonds_on_boot);
+}
+
+esp_err_t dcs_clear_bonds_on_boot_set(bool enable)
+{
+  const esp_err_t r = dcs_nvs_write_pstop_clear_bonds_on_boot(enable);
+  if (ESP_OK == r) {
+    atomic_store(&s_clear_bonds_on_boot, enable);
   }
-  peers[slot].configured = configured;
-  peers[slot].ip = ip;
-  peers[slot].port = port;
-  peers[slot].machine_id = machine_id;
-  return dcs_nvs_write_pstop_peers(peers);
+  return r;
 }
 
 void dcs_get_pstop_peer_slot(
